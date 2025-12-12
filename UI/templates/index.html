@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>GeoGuessr AI</title>
+        <link href="https://stackpath.bootstrapcdn.com/bootstrap/4.5.0/css/bootstrap.min.css" rel="stylesheet">  <!-- Link to Bootstrap -->
+        <link rel="stylesheet" href="https://unpkg.com/leaflet@1.7.1/dist/leaflet.css"/> <!-- Link to Leaflet -->
+        <style>
+            #map { height: 400px; }
+            .hidden { display: none; }
+            .modal-dialog.custom-modal-size {
+                max-width: 90% !important; /* Makes the modal 90% of the screen width */
+            }
+            #plotImage { 
+                width: 100% !important; 
+                height: auto !important; /* Maintain aspect ratio when going to 100% of the screen*/
+            }
+            html {
+            height: 100%;
+        }
+        body {
+            margin: 0;
+            height: 100%;
+            background: url('/static/Images/Background2.jpg') no-repeat center center fixed; /* Flask is designed to work with a static folder so images have to be in there */
+            background-size: cover;
+        }
+        body::before {
+            content: "";
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background: rgba(255, 255, 255, 0.5); /* makes the background look opaque */
+            z-index: -1; /* Make sure the white is behind the stuff on screen */
+        }
+        /* Ensure content is visible above the background overlay */
+        .content {
+            position: relative;
+            z-index: 1;
+        }
+        </style>
+    </head>
+    
+
+
+
+<body>
+    <div class="content">
+        <div class="container mt-5">
+            <h1 class="text-center">Upload an Image for Location Prediction (*Beta USA Only)</h1> <!-- The title of the page -->
+            <div class="row justify-content-md-center mt-5">
+                <div class="col-md-6">
+                    <form id="upload-form" enctype="multipart/form-data"> <!-- The form to upload the image to be used for the location prediction -->
+                        <div class="form-group">
+                            <input type="file" name="image" class="form-control-file" required>
+                        </div>
+                        <button type="submit" class="btn btn-primary btn-block">Predict Location</button> <!-- Submit button discised as a predict location one -->
+                    </form>
+                    <p id="prediction-text" class="text-center mt-3 hidden"></p>
+                </div>
+            </div>
+            <div class="row justify-content-md-center mt-3">
+                <div class="col-md-8">
+                    <div id="map"></div>
+                </div>
+            </div>
+            <div class="row justify-content-md-center mt-3">
+                <div class="col-md-4">
+                    <button id="google-maps-btn" class="btn btn-secondary btn-block hidden">Open in Google Maps</button> <!-- Open in google maps button -->
+                </div>
+                <div class="col-md-4">
+                    <button id="uncertainty-btn" class="btn btn-info btn-block hidden">Show Uncertainty</button> <!-- Show Uncertainty button -->
+                </div>
+            </div>
+        </div>
+    </div>
+
+
+
+
+
+    <div class="modal fade" id="uncertaintyModal" tabindex="-1" role="dialog" aria-labelledby="uncertaintyModalLabel" aria-hidden="true"> <!-- This is for the popup of the uncirtainty plot -->
+        <div class="modal-dialog custom-modal-size" role="document"> 
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="uncertaintyModalLabel">Uncertainty Visualization</h5> <!-- Model title -->
+                    <button type="button" class="close" data-dismiss="modal" aria-label="Close">
+                        <span aria-hidden="true">&times;</span>
+                    </button>
+                </div>
+                <div class="modal-body"> <!-- Text explaining how it all works -->
+                    <p>The location is determined using a weighted average of all the regions the image is predicted to be taken from, with higher chances receiving a higher weighting. The darker the box, the higher chance the model predicts that the image was taken from within that location.</p>
+                    <img id="plotImage" src="" class="img-fluid" alt="Uncertainty Visualization">
+                </div>
+            </div>
+        </div>
+    </div>
+
+
+
+
+    <script src="https://code.jquery.com/jquery-3.5.1.slim.min.js"></script> <!-- Link to jQuery -->
+    <script src="https://cdn.jsdelivr.net/npm/@popperjs/core@2.7.0/dist/umd/popper.min.js"></script><!-- Link to Popper -->
+    <script src="https://stackpath.bootstrapcdn.com/bootstrap/4.5.0/js/bootstrap.min.js"></script> <!-- Link to Bootstrap -->
+    <script src="https://unpkg.com/leaflet@1.7.1/dist/leaflet.js"></script> <!-- Link to Leaflet -->
+    <script>
+        var map = L.map('map').setView([39.50, -98.35], 4); //creates the map inside the HTML, centers the map on the US using the coordinates of the cnetre of the US and the zoom factor of 4 to make it only the US in view
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { //Adds a tile layer to the map
+            attribution: '© OpenStreetMap contributors' //Credits the map creators, is required by terms of service
+        }).addTo(map);
+
+
+
+
+
+        document.getElementById('upload-form').addEventListener('submit', function(e) {
+            e.preventDefault(); //Stops the page reloading when the image is uploaded which is normal
+            var formData = new FormData(this); //Creates a new form data object that contains the image file
+            fetch('/predict', {
+                method: 'POST', //Uses fetch to submit the form data to the predict route
+                body: formData
+            })
+            .then(response => response.json()) //Converts the responce to JSON so is as expected
+            .then(data => {
+                if(data.latitude && data.longitude) { 
+                    addMarker(data.latitude, data.longitude); //If the location is predicted, add a marker to the map
+                    document.getElementById('prediction-text').classList.remove('hidden');
+                    document.getElementById('prediction-text').innerText = `This image is predicted to be here: Latitude ${data.latitude}, Longitude ${data.longitude}`;
+                    document.getElementById('google-maps-btn').classList.remove('hidden'); //All previously hidden elements are made visible
+                    document.getElementById('google-maps-btn').onclick = function() {
+                        window.open(`https://www.google.com/maps/search/?api=1&query=${data.latitude},${data.longitude}`, '_blank'); //The link to open in google maps
+                    };
+                    window.plotUrl = data.plot_url; //Save the plot URL for the Show Uncertainty button
+                    document.getElementById('uncertainty-btn').classList.remove('hidden');
+                } else {
+                    alert('Could not predict location from the uploaded image.'); //Error handeling for the case where the location is not predicted
+                }
+            })
+        });
+
+
+
+
+
+
+
+        document.getElementById('uncertainty-btn').addEventListener('click', function() {
+            if (window.plotUrl) {
+                var img = document.getElementById('plotImage'); //Get the image element
+                img.src = window.plotUrl;
+                $('#uncertaintyModal').modal('show');//Show the modal
+            } else {
+                alert('No uncertainty visualization available.');//error handeling
+            }
+        });
+
+
+
+        
+        function addMarker(lat, lon) { //Function to add teh marker onto the map
+            L.marker([lat, lon]).addTo(map) //gets the longitude and latitude to add the marker
+                .bindPopup('Predicted Location')
+                .openPopup();
+            map.setView([lat, lon], 13);// focuses the map in on the marker point so it can be honed in on
+        }
+    </script>
+</body>
+</html>
+
+
